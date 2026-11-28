@@ -20,6 +20,34 @@
 
     <section class="form-sec">
         <div class="form-sec-head">
+            <h2>Tahun Data</h2>
+            <p>Pilih tahun yang diwakili oleh berkas ini.</p>
+        </div>
+        <div>
+            @php
+                $tahunUtama = (int) config('lahan.tahun_data');
+                $tahunPilih = (int) old('tahun', $tahunUtama);
+            @endphp
+            <div class="field">
+                <label for="tahun">Tahun</label>
+                <select id="tahun" name="tahun" class="select @error('tahun') err @enderror">
+                    <option value="{{ $tahunUtama }}" @selected($tahunPilih === $tahunUtama)>{{ $tahunUtama }} (data terbaru)</option>
+                    @for($t = $tahunUtama - 1; $t >= max(2000, $tahunUtama - 10); $t--)
+                    <option value="{{ $t }}" @selected($tahunPilih === $t)>{{ $t }} (riwayat)</option>
+                    @endfor
+                </select>
+                @error('tahun')<div class="field-err">{{ $message }}</div>@enderror
+            </div>
+            <div class="note-box" style="margin-top:14px">
+                Tahun <b>{{ $tahunUtama }}</b> menambah atau memperbarui data petak. Tahun sebelumnya hanya mencatat
+                <b>riwayat kelas kekritisan dan luas</b> untuk petak yang sudah ada, dicocokkan lewat <code>objectid</code> dan <code>kecamatan</code>;
+                petak yang belum ada dilewati. Data riwayat ditampilkan pada Visualisasi Temporal di halaman publik.
+            </div>
+        </div>
+    </section>
+
+    <section class="form-sec">
+        <div class="form-sec-head">
             <h2>Berkas GeoJSON</h2>
             <p>Format .geojson atau .json, maksimal 10 MB.</p>
         </div>

@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\DataLahan;
+use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
@@ -24,8 +25,8 @@ use InvalidArgumentException;
  */
 class LahanImporter
 {
-    /** @return array{created:int,updated:int,skipped:int,errors:array<int,string>} */
-    public static function fromJson(string $json): array
+    /** Membaca dan memeriksa berkas FeatureCollection GeoJSON. */
+    private static function decode(string $json): array
     {
         $data = json_decode($json, true);
 
@@ -40,6 +41,14 @@ class LahanImporter
         if (($data['type'] ?? null) !== 'FeatureCollection' || ! is_array($data['features'] ?? null)) {
             throw new InvalidArgumentException('Berkas harus berupa GeoJSON FeatureCollection.');
         }
+
+        return $data;
+    }
+
+    /** @return array{created:int,updated:int,skipped:int,errors:array<int,string>} */
+    public static function fromJson(string $json): array
+    {
+        $data = self::decode($json);
 
         $r = ['created' => 0, 'updated' => 0, 'skipped' => 0, 'errors' => []];
 
@@ -62,6 +71,58 @@ class LahanImporter
                 DataLahan::create($attrs);
                 $r['created']++;
             }
+        }
+
+        return $r;
+    }
+
+    /**
+     * Mencatat riwayat kekritisan satu tahun (tahun sebelum tahun data utama) ke tabel data_lahan_temporal.
+     * Berkas dibaca dengan aturan yang sama seperti impor data lahan. Petak dicocokkan dengan data_lahan lewat
+     * pasangan (objectid, kecamatan); petak yang belum ada di data_lahan dilewati. Geometri tidak disimpan.
+     * Impor ulang pada tahun yang sama memperbarui kelas dan luas petak, bukan menggandakannya.
+     *
+     * @return array{saved:int,skipped:int,errors:array<int,string>}
+     */
+    public static function riwayatFromJson(string $json, int $tahun): array
+    {
+        $data = self::decode($json);
+        $r = ['saved' => 0, 'skipped' => 0, 'errors' => []];
+        $now = now();
+
+        foreach ($data['features'] as $i => $feature) {
+            $no = $i + 1;
+
+            try {
+                [$key, $attrs] = self::parse($feature);
+            } catch (InvalidArgumentException $e) {
+                $r['skipped']++;
+                $r['errors'][] = "Fitur #{$no}: ".$e->getMessage();
+
+                continue;
+            }
+
+            $lahan = $key !== null ? DataLahan::where($key)->first() : null;
+            if ($lahan === null) {
+                $r['skipped']++;
+                $r['errors'][] = "Fitur #{$no}: petak tidak ditemukan pada data lahan.";
+
+                continue;
+            }
+
+            DB::table('data_lahan_temporal')->upsert(
+                [[
+                    'id_lahan'   => $lahan->id_lahan,
+                    'tahun'      => $tahun,
+                    'kritis'     => $attrs['kritis'],
+                    'luas_ha'    => $attrs['luas_ha'],
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]],
+                ['id_lahan', 'tahun'],
+                ['kritis', 'luas_ha', 'updated_at'],
+            );
+            $r['saved']++;
         }
 
         return $r;

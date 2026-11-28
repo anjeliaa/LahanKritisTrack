@@ -3,6 +3,8 @@
 use App\Models\DataLahan;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use App\Models\User;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -79,4 +81,47 @@ it('peta publik memuat bar tahun data, bukan dasbor temporal terpisah, dan tanpa
         ->not->toContain('Bandingkan Tahun');
 
     $this->get('/visualisasi-temporal')->assertNotFound();
+});
+
+it('Admin dapat mengimpor riwayat satu tahun lewat impor GeoJSON tanpa mengubah data petak', function () {
+    $admin = User::factory()->admin()->create();
+    $poly = ['type' => 'Polygon', 'coordinates' => [[[102.30, -3.80], [102.31, -3.80], [102.31, -3.81], [102.30, -3.80]]]];
+    $fc = fn (array $f) => UploadedFile::fake()->createWithContent('data.geojson', json_encode(['type' => 'FeatureCollection', 'features' => $f]));
+    $feat = fn ($props) => ['type' => 'Feature', 'properties' => $props, 'geometry' => $poly];
+    $h = ['Accept' => 'application/json'];
+
+    // data tahun utama
+    $this->actingAs($admin)->post('/admin/lahan/import', ['geojson' => $fc([
+        $feat(['objectid' => 7, 'kecamatan' => 'Selebar', 'kritis' => 'Agak Kritis', 'luas' => 3.5]),
+    ])], $h)->assertOk();
+    $petak = DataLahan::where('objectid', 7)->first();
+
+    // riwayat 2024: petak 7 dicatat, objectid 99 tidak ada di data_lahan sehingga dilewati
+    $this->actingAs($admin)->post('/admin/lahan/import', ['tahun' => 2024, 'geojson' => $fc([
+        $feat(['objectid' => 7, 'kecamatan' => 'Selebar', 'kritis' => 'Kritis', 'luas' => 4]),
+        $feat(['objectid' => 99, 'kecamatan' => 'Selebar', 'kritis' => 'Kritis', 'luas' => 4]),
+    ])], $h)->assertOk();
+
+    expect(DB::table('data_lahan_temporal')->where('tahun', 2024)->count())->toBe(1)
+        ->and(DB::table('data_lahan_temporal')->where('id_lahan', $petak->id_lahan)->where('tahun', 2024)->value('kritis'))->toBe('Kritis')
+        ->and(DataLahan::count())->toBe(1)
+        ->and($petak->fresh()->kritis)->toBe('Agak Kritis');          // data tahun utama tidak berubah
+
+    // impor ulang tahun yang sama memperbarui, bukan menggandakan
+    $this->actingAs($admin)->post('/admin/lahan/import', ['tahun' => 2024, 'geojson' => $fc([
+        $feat(['objectid' => 7, 'kecamatan' => 'Selebar', 'kritis' => 'Potensial Kritis', 'luas' => 5]),
+    ])], $h)->assertOk();
+    expect(DB::table('data_lahan_temporal')->where('tahun', 2024)->count())->toBe(1)
+        ->and(DB::table('data_lahan_temporal')->where('tahun', 2024)->value('kritis'))->toBe('Potensial Kritis');
+
+    // tahun di luar rentang ditolak, dan berkas tanpa petak yang cocok ditolak
+    $this->actingAs($admin)->post('/admin/lahan/import', ['tahun' => 2027, 'geojson' => $fc([$feat(['objectid' => 7, 'kecamatan' => 'Selebar', 'kritis' => 'Kritis'])])], $h)
+        ->assertStatus(422)->assertJsonValidationErrors('tahun');
+    $this->actingAs($admin)->post('/admin/lahan/import', ['tahun' => 2023, 'geojson' => $fc([$feat(['objectid' => 99, 'kecamatan' => 'Selebar', 'kritis' => 'Kritis'])])], $h)
+        ->assertStatus(422)->assertJsonValidationErrors('geojson');
+});
+
+it('halaman impor menampilkan pilihan tahun data', function () {
+    $this->actingAs(User::factory()->admin()->create())->get('/admin/lahan/impor')->assertOk()
+        ->assertSee('name="tahun"', false)->assertSee('(data terbaru)')->assertSee('(riwayat)');
 });

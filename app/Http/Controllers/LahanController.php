@@ -117,16 +117,45 @@ class LahanController extends InternalController
     /** Impor GeoJSON: petak dengan id_lahan yang sama diperbarui, sisanya ditambahkan. */
     public function import(Request $request)
     {
+        $tahunUtama = (int) config('lahan.tahun_data');
+
         $request->validate([
             'geojson' => ['required', 'file', 'extensions:geojson,json', 'max:10240'],
+            'tahun'   => ['nullable', 'integer', 'between:2000,'.$tahunUtama],
         ], [
             'geojson.required'   => 'Pilih berkas GeoJSON terlebih dahulu.',
             'geojson.extensions' => 'Berkas harus berekstensi .geojson atau .json.',
             'geojson.max'        => 'Ukuran berkas maksimal 10 MB.',
+            'tahun.integer'      => 'Tahun data tidak valid.',
+            'tahun.between'      => "Tahun data harus antara 2000 dan {$tahunUtama}.",
         ]);
 
+        $json = file_get_contents($request->file('geojson')->getRealPath());
+        $tahun = (int) ($request->input('tahun') ?: $tahunUtama);
+
+        // Tahun sebelum tahun data utama: dicatat sebagai riwayat kekritisan, data petak tidak diubah.
+        if ($tahun < $tahunUtama) {
+            try {
+                $r = DB::transaction(fn () => LahanImporter::riwayatFromJson($json, $tahun));
+            } catch (InvalidArgumentException $e) {
+                throw ValidationException::withMessages(['geojson' => $e->getMessage()]);
+            }
+
+            if ($r['saved'] === 0) {
+                throw ValidationException::withMessages([
+                    'geojson' => "Tidak ada petak yang dapat dicatat untuk tahun {$tahun}. ".implode(' ', array_slice($r['errors'], 0, 3)),
+                ]);
+            }
+
+            if ($r['skipped'] > 0) {
+                $request->session()->flash('error', "{$r['skipped']} fitur dilewati. ".implode(' ', array_slice($r['errors'], 0, 2)));
+            }
+
+            return $this->kembaliKeDaftar($request, "Impor data tahun {$tahun} selesai: {$r['saved']} petak dicatat.");
+        }
+
         try {
-            $r = DB::transaction(fn () => LahanImporter::fromJson(file_get_contents($request->file('geojson')->getRealPath())));
+            $r = DB::transaction(fn () => LahanImporter::fromJson($json));
         } catch (InvalidArgumentException $e) {
             throw ValidationException::withMessages(['geojson' => $e->getMessage()]);
         }
