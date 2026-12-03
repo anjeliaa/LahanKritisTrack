@@ -64,6 +64,7 @@
     <div class="report-body">
         <div class="kop">
             <div class="seal">
+                <b>L</b>
                 <svg class="ic"><use href="#i-leaf"/></svg>
             </div>
 
@@ -160,6 +161,7 @@
     <div class="report-body">
         <div class="kop">
             <div class="seal">
+                <b>L</b>
                 <svg class="ic"><use href="#i-leaf"/></svg>
             </div>
 
